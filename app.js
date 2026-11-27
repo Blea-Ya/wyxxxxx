@@ -12,6 +12,9 @@
 
   var qs = new URLSearchParams(location.search);
   var SHOT = qs.has('shot');
+  // 资源走 jsDelivr（镜像本仓库），源码/HTML 留在 GitHub Pages
+  var CDN_BASE = 'https://cdn.jsdelivr.net/gh/Blea-Ya/wyxxxxx@main/';
+
   var CFG = { H: 10.0, R: 2.20 };
   var R = CFG.R, H = CFG.H, BASE_Y = 0.42;
   var R_LIGHT = 2.55;
@@ -214,10 +217,10 @@
     var loader = new THREE.GLTFLoader();
     if (THREE.DRACOLoader) {
       var draco = new THREE.DRACOLoader();
-      draco.setDecoderPath('./lib/draco/');
+      draco.setDecoderPath(CDN_BASE + 'lib/draco/');
       loader.setDRACOLoader(draco);
     }
-    loader.load('./assets/xmas_tree.glb', function (gltf) {
+    loader.load(CDN_BASE + 'assets/xmas_tree.glb', function (gltf) {
       var root = gltf.scene;
       root.updateMatrixWorld(true);
       var box = new THREE.Box3().setFromObject(root);
