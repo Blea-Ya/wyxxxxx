@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>18+</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{
+    margin:0;height:100%;background:#000;color:#fff;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    overflow:hidden;
+  }
+  .wrap{
+    position:fixed;inset:0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:38px;
+    padding:0 24px;text-align:center;
+  }
+  .line{
+    margin:0;font-size:17px;line-height:1.9;letter-spacing:.18em;
+    color:rgba(255,255,255,.92);font-weight:400;
+  }
+  .line b{
+    font-weight:600;color:#ff3b3b;letter-spacing:.06em;
+    text-shadow:0 0 18px rgba(255,59,59,.55);
+  }
+  .btn{
+    display:inline-block;padding:13px 42px;border-radius:999px;
+    border:1px solid rgba(255,255,255,.38);
+    background:transparent;color:#fff;
+    font-size:14px;letter-spacing:.32em;text-indent:.32em;
+    font-family:inherit;cursor:pointer;text-decoration:none;
+    transition:border-color .3s,box-shadow .3s,transform .18s;
+  }
+  .btn:hover{
+    border-color:rgba(255,255,255,.75);
+    box-shadow:0 0 28px rgba(255,255,255,.16);
+  }
+  .btn:active{transform:scale(.96)}
+  @media (prefers-reduced-motion: no-preference){
+    .wrap{animation:fade 1.1s ease both}
+    @keyframes fade{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <p class="line">点击按钮带你体验 <b>18+</b></p>
+    <a class="btn" href="./tree.html">进入</a>
+  </main>
+</body>
+</html>
