@@ -213,9 +213,14 @@
   var modelRoot = new THREE.Group();
   treeRoot.add(modelRoot);
 
-  var modelLoaded = false;
-
-  function onModelLoaded(gltf) {
+  (function loadModel(base, isRetry) {
+    var loader = new THREE.GLTFLoader();
+    if (THREE.DRACOLoader) {
+      var draco = new THREE.DRACOLoader();
+      draco.setDecoderPath(base + 'lib/draco/');
+      loader.setDRACOLoader(draco);
+    }
+    loader.load(base + 'assets/xmas_tree.glb', function (gltf) {
       var root = gltf.scene;
       root.updateMatrixWorld(true);
       var box = new THREE.Box3().setFromObject(root);
@@ -262,19 +267,6 @@
       modelRoot.add(root);
       modelReady = true;
       hideLoading();
-  }
-
-  function loadModel(base, isRetry) {
-    if (modelLoaded) return;
-    var loader = new THREE.GLTFLoader();
-    if (THREE.DRACOLoader) {
-      var draco = new THREE.DRACOLoader();
-      draco.setDecoderPath(base + 'lib/draco/');
-      loader.setDRACOLoader(draco);
-    }
-    loader.load(base + 'assets/xmas_tree.glb', function (gltf) {
-      modelLoaded = true;
-      onModelLoaded(gltf);
     }, function (ev) {
       if (ev && ev.total) {
         var pct = Math.min(99, Math.round(ev.loaded / ev.total * 100));
@@ -283,15 +275,485 @@
     }, function (err) {
       console.error('GLB load failed from ' + (base || 'local'), err);
       if (!isRetry) {
-        setLoadingText('主线路失败，切换备用线路…');
+        setLoadingText('\u4e3b\u7ebf\u8def\u5931\u8d25\uff0c\u5207\u6362\u5907\u7528\u7ebf\u8def\u2026');
         loadModel('', true);
-      } else {
-        setLoadingText('模型加载失败，检查网络后刷新');
+        return;
       }
+      setLoadingText('\u6a21\u578b\u52a0\u8f7d\u5931\u8d25\uff0c\u68c0\u67e5\u7f51\u7edc\u540e\u5237\u65b0');
+    });
+  })(CDN_BASE, false);
+
+  /* ---------------------------------------------------------- 灯串 */
+  var lightUniforms = {
+    uTime: { value: 0 },
+    uPixel: { value: renderer.getPixelRatio() },
+    uMode: { value: 1 },
+    uTex: { value: glowTexture(0.16) }
+  };
+
+  function pointsMaterial() {
+    return new THREE.ShaderMaterial({
+      uniforms: lightUniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: [
+        'attribute float aSize;attribute float aPhase;attribute vec3 aColor;',
+        'uniform float uTime;uniform float uPixel;uniform float uMode;',
+        'varying vec3 vColor;varying float vAlpha;',
+        'void main(){',
+        '  vec4 mv = modelViewMatrix * vec4(position,1.0);',
+        '  float tw = 0.66 + 0.34 * sin(uTime*1.9 + aPhase);',
+        '  float breathe = 0.55 + 0.45 * sin(uTime*1.05);',
+        '  float on = uMode < 0.5 ? 0.0 : (uMode < 1.5 ? 1.0 : breathe);',
+        '  gl_PointSize = aSize * uPixel * (26.0 / max(0.001,-mv.z)) * (0.86 + 0.28*tw);',
+        '  gl_Position = projectionMatrix * mv;',
+        '  vColor = aColor;',
+        '  vAlpha = on * (0.45 + 0.55 * tw);',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform sampler2D uTex;varying vec3 vColor;varying float vAlpha;',
+        'void main(){',
+        '  vec4 t = texture2D(uTex, gl_PointCoord);',
+        '  float a = t.a * vAlpha;',
+        
+        '  gl_FragColor = vec4(vColor, a);',
+        '}'
+      ].join('\n')
     });
   }
 
-  loadModel(CDN_BASE, false);
+  (function buildLights() {
+    var pos = [], col = [], siz = [], pha = [];
+
+    function push(t, ang, scale) {
+      var rr = R * (1 - t) * (1.03 + Math.random() * 0.07);
+      var y = t * H + (Math.random() - 0.5) * 0.06;
+      pos.push(Math.cos(ang) * rr, y, Math.sin(ang) * rr);
+      var w = Math.random();
+      col.push(1.0, 0.78 + 0.17 * w, 0.46 + 0.30 * w);
+      siz.push((1.15 + Math.random() * 1.35) * (scale || 1));
+      pha.push(Math.random() * Math.PI * 2);
+    }
+
+    var PER = 420;
+    for (var s = 0; s < 9; s++) {
+      var base = (s / 9) * Math.PI * 2;
+      for (var i = 0; i < PER; i++) {
+        var t = Math.pow(i / (PER - 1), 0.96);
+        push(t, base + t * 10.0 * Math.PI * 2 + (Math.random() - 0.5) * 0.06, 1);
+      }
+    }
+    for (var k = 0; k < 1400; k++) {
+      push(Math.pow(Math.random(), 0.85), Math.random() * Math.PI * 2, 0.8);
+    }
+
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aColor', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 1));
+    geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(pha, 1));
+    var pts = new THREE.Points(geo, pointsMaterial());
+    pts.frustumCulled = false;
+    treeRoot.add(pts);
+
+    // 光晕层（抽样）
+    var hp = [], hc = [], hs = [], hq = [];
+    for (var m = 0; m < pos.length / 3; m += 4) {
+      hp.push(pos[m * 3], pos[m * 3 + 1], pos[m * 3 + 2]);
+      hc.push(col[m * 3], col[m * 3 + 1], col[m * 3 + 2]);
+      hs.push(siz[m] * 2.4);
+      hq.push(pha[m]);
+    }
+    var hgeo = new THREE.BufferGeometry();
+    hgeo.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3));
+    hgeo.setAttribute('aColor', new THREE.Float32BufferAttribute(hc, 3));
+    hgeo.setAttribute('aSize', new THREE.Float32BufferAttribute(hs, 1));
+    hgeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(hq, 1));
+    var hmat = pointsMaterial();
+    hmat.fragmentShader = hmat.fragmentShader.replace(
+      'float a = t.a * vAlpha;', 'float a = t.a * vAlpha * 0.09;');
+    var halo = new THREE.Points(hgeo, hmat);
+    halo.frustumCulled = false;
+    treeRoot.add(halo);
+  })();
+
+  /* ---------------------------------------------------------- 彩球 */
+  var baubleGeo = new THREE.SphereGeometry(1, 16, 12);
+  var baubles = new THREE.Object3D();   // 占位：模型自带彩球
+  /* ---------------------------------------------------------- 金珠链 */
+  (function beads() {
+    var pos = [], siz = [];
+    for (var s = 0; s < 3; s++) {
+      var base = s * 2.1;
+      for (var i = 0; i < 210; i++) {
+        var t = i / 209;
+        var y = 0.55 + t * (H - 1.2);
+        var rr = R * (1 - y / H) * 0.99;
+        var th = base + t * 5.6 * Math.PI * 2;
+        pos.push(Math.cos(th) * rr, y, Math.sin(th) * rr);
+        siz.push(2.4 + Math.random() * 0.5);
+      }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 1));
+    var mat = new THREE.ShaderMaterial({
+      uniforms: { uPixel: { value: renderer.getPixelRatio() } },
+      vertexShader: [
+        'attribute float aSize;uniform float uPixel;',
+        'void main(){',
+        '  vec4 mv = modelViewMatrix*vec4(position,1.0);',
+        '  gl_PointSize = aSize*uPixel*(26.0/max(0.001,-mv.z));',
+        '  gl_Position = projectionMatrix*mv;',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'void main(){',
+        '  float r = length(gl_PointCoord - 0.5);',
+        '  if (r > 0.5) discard;',
+        '  float sh = smoothstep(0.5,0.16,r);',
+        '  vec3 c = mix(vec3(0.55,0.38,0.13), vec3(1.0,0.87,0.56), sh);',
+        '  gl_FragColor = vec4(c,1.0);',
+        '}'
+      ].join('\n')
+    });
+    var pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    treeRoot.add(pts);
+  })();
+
+  /* ---------------------------------------------------------- 祝福牌 */
+  var wishTags = [];
+
+  function makeTagTexture(text) {
+    var W = 512, Hh = 256, c = cv(W, Hh), g = c.getContext('2d');
+    g.clearRect(0, 0, W, Hh);
+    // 纸片
+    var r = 26, x = 12, y = 12, w = W - 24, h = Hh - 24;
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+    var grd = g.createLinearGradient(0, y, 0, y + h);
+    grd.addColorStop(0, 'rgba(252,245,230,0.98)');
+    grd.addColorStop(1, 'rgba(236,222,196,0.98)');
+    g.fillStyle = grd;
+    g.fill();
+    g.strokeStyle = 'rgba(190,150,90,0.55)';
+    g.lineWidth = 3;
+    g.stroke();
+
+    // 文字（自动换行）
+    g.fillStyle = '#3b2a17';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    var size = 54;
+    var lines = [];
+    g.font = '500 ' + size + 'px "PingFang SC","Microsoft YaHei",sans-serif';
+    var maxW = w - 60;
+    var cur = '';
+    for (var i = 0; i < text.length; i++) {
+      var test = cur + text[i];
+      if (g.measureText(test).width > maxW && cur) { lines.push(cur); cur = text[i]; }
+      else cur = test;
+    }
+    if (cur) lines.push(cur);
+    if (lines.length > 2) { size = 40; g.font = '500 ' + size + 'px "PingFang SC","Microsoft YaHei",sans-serif'; }
+    var lh = size * 1.35;
+    var startY = Hh / 2 - (lines.length - 1) * lh / 2;
+    for (var k = 0; k < lines.length; k++) g.fillText(lines[k], W / 2, startY + k * lh);
+
+    var tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    tex.anisotropy = 8;
+    return tex;
+  }
+
+  function addWishTag(text) {
+    var tex = makeTagTexture(text);
+    var mat = new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, side: THREE.DoubleSide, depthWrite: true
+    });
+    var mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.02, 0.51), mat);
+
+    // 挂在树正面偏一侧
+    var side = (Math.random() > 0.5 ? 1 : -1);
+    var ang = side * (0.35 + Math.random() * 0.5);
+    var hgt = 4.6 + Math.random() * 2.4;
+    var rad = R * (1 - hgt / H) * 1.42;
+    mesh.position.set(Math.sin(ang) * rad, hgt, Math.cos(ang) * rad);
+    mesh.rotation.y = ang;
+    mesh.userData.ph = Math.random() * 6.28;
+    mesh.userData.base = hgt;
+
+    treeRoot.add(mesh);
+    wishTags.push(mesh);
+    if (wishTags.length > 8) {
+      var old = wishTags.shift();
+      treeRoot.remove(old);
+      old.geometry.dispose();
+      old.material.map.dispose();
+      old.material.dispose();
+    }
+    return mesh;
+  }
+  /* ---------------------------------------------------------- 顶星 */
+  (function star() {
+    var shape = new THREE.Shape();
+    var spikes = 5, outer = 0.27, inner = 0.115;
+    for (var i = 0; i < spikes * 2; i++) {
+      var rad = (i % 2 === 0) ? outer : inner;
+      var a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+      var x = Math.cos(a) * rad, y = Math.sin(a) * rad;
+      if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    var geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.06, bevelEnabled: true, bevelSize: 0.014,
+      bevelThickness: 0.014, bevelSegments: 2, curveSegments: 2
+    });
+    geo.center();
+    var mat = new THREE.MeshStandardMaterial({
+      color: 0xffc86a, emissive: 0xff9a2e, emissiveIntensity: 0.9,
+      metalness: 0.85, roughness: 0.22, envMap: envMap
+    });
+    var mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(0, H + 0.20, 0);
+    treeRoot.add(mesh);
+
+    // 第二片交叉，侧看也是星不是一个片
+    var meshB = new THREE.Mesh(geo, mat);
+    meshB.position.set(0, H + 0.20, 0);
+    meshB.rotation.y = Math.PI / 2;
+    treeRoot.add(meshB);
+
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(0.05), color: 0xffc774, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.45
+    }));
+    sp.scale.set(1.0, 1.0, 1);
+    sp.position.copy(mesh.position);
+    treeRoot.add(sp);
+
+    for (var k = 0; k < 4; k++) {
+      var rp = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.7, 0.15),
+        new THREE.MeshBasicMaterial({
+          map: glowTexture(0.0), color: 0xffcf8a, transparent: true,
+          blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.22
+        })
+      );
+      rp.position.copy(mesh.position);
+      rp.rotation.z = k * Math.PI / 4;
+      treeRoot.add(rp);
+    }
+  })();
+
+  /* ---------------------------------------------------------- 地面光 */
+  (function ground() {
+    var m = new THREE.Mesh(
+      new THREE.CircleGeometry(8.5, 48),
+      new THREE.MeshBasicMaterial({
+        map: glowTexture(0.0), color: 0xffa858, transparent: true,
+        blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.22
+      })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.015;
+    treeRoot.add(m);
+  })();
+
+  /* ---------------------------------------------------------- 背景光斑 */
+  var bokeh = new THREE.Group();
+  (function () {
+    var gt = glowTexture(0.0);
+    for (var i = 0; i < 46; i++) {
+      var warm = Math.random() > 0.35;
+      var s = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: gt,
+        color: warm ? 0xffb96a : 0x7fa6ff,
+        transparent: true, blending: THREE.AdditiveBlending,
+        depthWrite: false, opacity: 0.05 + Math.random() * 0.13
+      }));
+      s.position.set((Math.random() - 0.5) * 26, Math.random() * 13 - 1,
+        -12 - Math.random() * 16);
+      var sc = 0.7 + Math.random() * 2.2;
+      s.scale.set(sc, sc, 1);
+      s.userData.sp = 0.1 + Math.random() * 0.3;
+      s.userData.ph = Math.random() * 6.28;
+      bokeh.add(s);
+    }
+    scene.add(bokeh);
+  })();
+
+  // 地面积雪累积量：0 无雪 -> 1 铺满
+  var snowGroundUniforms = {
+    uCover: { value: 0 },
+    uTex: { value: null }
+  };
+  var snowCover = 0;
+
+  /* ---------------------------------------------------------- 地面 + 积雪 */
+  (function ground() {
+    // 地面本体
+    var g = new THREE.Mesh(
+      new THREE.CircleGeometry(140, 72),
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uNear: { value: new THREE.Color(0x0b121b) },
+          uFar: { value: new THREE.Color(0x0f192a) },
+          uFogColor: { value: new THREE.Color(0x0f192a) },
+          uFogDensity: { value: 0.045 }
+        },
+        vertexShader: [
+          'varying vec2 vUv;',
+          'varying float vDepth;',
+          'void main(){',
+          '  vUv = uv;',
+          '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+          '  vDepth = -mv.z;',
+          '  gl_Position = projectionMatrix * mv;',
+          '}'
+        ].join('\n'),
+        fragmentShader: [
+          'uniform vec3 uNear;uniform vec3 uFar;uniform vec3 uFogColor;uniform float uFogDensity;',
+          'varying vec2 vUv;varying float vDepth;',
+          'void main(){',
+          '  float r = length(vUv - 0.5) * 2.0;',
+          '  vec3 c = mix(uNear, uFar, smoothstep(0.02, 0.34, r));',
+          '  float f = clamp(1.0 - exp(-pow(uFogDensity * vDepth, 2.0)), 0.0, 1.0);',
+          '  c = mix(c, uFogColor, f);',
+          '  float a = 1.0;',
+          
+          '  gl_FragColor = vec4(c, a);',
+          '}'
+        ].join('\n')
+      })
+    );    g.rotation.x = -Math.PI / 2;
+    g.position.y = -0.02;
+    g.name = 'groundMesh';
+
+    scene.add(g);
+
+    // 噪声纹理：正态分布的灰度，阈值化后才有「斑块逐渐连成片」的效果
+    function noiseCanvas(n) {
+      var c = cv(n, n), g = c.getContext('2d');
+      var img = g.createImageData(n, n);
+      for (var i = 0; i < n * n; i++) {
+        var v = 80 + Math.random() * 150 + (Math.random() + Math.random() - 1) * 60;
+        v = Math.max(0, Math.min(255, v));
+        img.data[i * 4] = v; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      return c;
+    }
+    var S = 256, c = cv(S, S), ctx = c.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, S, S);
+    ctx.filter = 'blur(3px)';
+    ctx.drawImage(noiseCanvas(64), 0, 0, S, S);
+    ctx.globalAlpha = 0.45;
+    ctx.filter = 'blur(1.5px)';
+    ctx.drawImage(noiseCanvas(128), 0, 0, S, S);
+    ctx.globalAlpha = 1;
+    var tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    snowGroundUniforms.uTex.value = tex;
+    snowGroundUniforms.uCover.value = 0;
+
+    var snowG = new THREE.Mesh(
+      new THREE.CircleGeometry(8.2, 72),
+      new THREE.ShaderMaterial({
+        uniforms: snowGroundUniforms,
+        vertexShader: [
+          'varying vec2 vUv;',
+          'void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }'
+        ].join('\n'),
+        fragmentShader: [
+          'uniform float uCover; uniform sampler2D uTex; varying vec2 vUv;',
+          'void main(){',
+          '  float n = texture2D(uTex, vUv * 3.0).r;',
+          '  float th = mix(1.05, -0.05, uCover);',
+          '  float m = smoothstep(th, th + 0.16, n);',
+          '  vec2 p = vUv - 0.5;',
+          '  float r = length(p) * 2.0;',
+          '  m *= 1.0 - smoothstep(0.72, 1.0, r);',
+          '  vec3 col = mix(vec3(0.26,0.30,0.38), vec3(0.56,0.62,0.72), n);',
+          '  if (m < 0.01) discard;',
+          '  gl_FragColor = vec4(col, m * 0.88);',
+          '}'
+        ].join('\n')
+      })
+    );
+    snowG.rotation.x = -Math.PI / 2;
+    snowG.position.y = 0.004;
+    snowG.name = 'snowGround';
+
+    scene.add(snowG);
+  })();
+  /* ---------------------------------------------------------- 雪 */
+  var snowUniforms = {
+    uTime: { value: 0 },
+    uPixel: { value: renderer.getPixelRatio() },
+    uMode: { value: 1 },
+    uTex: { value: glowTexture(0.25) }
+  };
+  (function buildSnow() {
+    var N = 1400, pos = [], siz = [], spd = [], pha = [], id = [];
+    for (var i = 0; i < N; i++) {
+      pos.push((Math.random() - 0.5) * 26, Math.random() * 16,
+        (Math.random() - 0.5) * 22 - 2);
+      siz.push(0.6 + Math.random() * 1.8);
+      spd.push(0.5 + Math.random() * 1.5);
+      pha.push(Math.random() * 6.28);
+      id.push(Math.random());
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aSize', new THREE.Float32BufferAttribute(siz, 1));
+    geo.setAttribute('aSpeed', new THREE.Float32BufferAttribute(spd, 1));
+    geo.setAttribute('aPhase', new THREE.Float32BufferAttribute(pha, 1));
+    geo.setAttribute('aId', new THREE.Float32BufferAttribute(id, 1));
+    var mat = new THREE.ShaderMaterial({
+      uniforms: snowUniforms, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: [
+        'attribute float aSize;attribute float aSpeed;attribute float aPhase;attribute float aId;',
+        'uniform float uTime;uniform float uPixel;uniform float uMode;',
+        'varying float vA;',
+        'void main(){',
+        '  vec3 p = position;',
+        '  p.y = mod(p.y - uTime*aSpeed, 16.0) - 1.4;',
+        '  p.x += sin(uTime*0.55 + aPhase)*0.5;',
+        '  p.z += cos(uTime*0.38 + aPhase)*0.3;',
+        '  vec4 mv = modelViewMatrix*vec4(p,1.0);',
+        '  gl_PointSize = aSize*uPixel*(30.0/max(0.001,-mv.z));',
+        '  gl_Position = projectionMatrix*mv;',
+        '  float lim = uMode < 0.5 ? -1.0 : (uMode < 1.5 ? 0.42 : 1.0);',
+        '  vA = uMode < 0.5 ? 0.0 : (aId <= lim ? 0.55 : 0.0);',
+        '}'
+      ].join('\n'),
+      fragmentShader: [
+        'uniform sampler2D uTex;varying float vA;',
+        'void main(){',
+        '  vec4 t = texture2D(uTex, gl_PointCoord);',
+        '  float a = t.a * vA;',
+        '  if (a < 0.01) discard;',
+        '  gl_FragColor = vec4(vec3(0.88,0.93,1.0), a);',
+        '}'
+      ].join('\n')
+    });
+    var snow = new THREE.Points(geo, mat);
+    snow.frustumCulled = false;
+    scene.add(snow);
+  })();
+
   /* ---------------------------------------------------------- 加载提示 */
   var loadEl = document.getElementById('loading');
   var loadText = document.getElementById('loadingText');
