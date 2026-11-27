@@ -212,6 +212,11 @@
 
   (function loadModel() {
     var loader = new THREE.GLTFLoader();
+    if (THREE.DRACOLoader) {
+      var draco = new THREE.DRACOLoader();
+      draco.setDecoderPath('./lib/draco/');
+      loader.setDRACOLoader(draco);
+    }
     loader.load('./assets/xmas_tree.glb', function (gltf) {
       var root = gltf.scene;
       root.updateMatrixWorld(true);
@@ -258,8 +263,15 @@
       modelRoot.position.y = 0.16;
       modelRoot.add(root);
       modelReady = true;
-    }, undefined, function (err) {
+      hideLoading();
+    }, function (ev) {
+      if (ev && ev.total) {
+        var pct = Math.min(99, Math.round(ev.loaded / ev.total * 100));
+        setLoading(pct);
+      }
+    }, function (err) {
       console.error('GLB load failed', err);
+      setLoadingText('\u6a21\u578b\u52a0\u8f7d\u5931\u8d25\uff0c\u68c0\u67e5\u7f51\u7edc\u540e\u5237\u65b0');
     });
   })();
 
@@ -734,6 +746,26 @@
     scene.add(snow);
   })();
 
+  /* ---------------------------------------------------------- 加载提示 */
+  var loadEl = document.getElementById('loading');
+  var loadText = document.getElementById('loadingText');
+  var loadBar = document.getElementById('loadingBar');
+
+  function setLoading(pct) {
+    if (!loadEl) return;
+    loadText.textContent = '正在加载 ' + pct + '%';
+    loadBar.style.width = pct + '%';
+  }
+  function setLoadingText(t) {
+    if (!loadEl) return;
+    loadText.textContent = t;
+  }
+  function hideLoading() {
+    if (!loadEl) return;
+    loadEl.classList.add('gone');
+    setTimeout(function () { loadEl.style.display = 'none'; }, 700);
+  }
+  if (SHOT && loadEl) { loadEl.style.display = 'none'; }
   /* ---------------------------------------------------------- 交互 */
   var ptrs = new Map();
   var yaw = 0, yawVel = 0, pitch = 0;
@@ -1437,5 +1469,5 @@
     }, 1200);
   }
 
-  window.__tree = { scene: scene, camera: camera, renderer: renderer };
+  window.__tree = { scene: scene, camera: camera, renderer: renderer, get modelReady() { return modelReady; }, get pickables() { return pickables; } };
 })();
